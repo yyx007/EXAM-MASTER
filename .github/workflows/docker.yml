@@ -1,0 +1,45 @@
+name: Docker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and start the website
+        run: docker compose up -d --build --wait
+      - name: Check login and persistence across container replacement
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:32220/login > /dev/null
+          docker compose exec -T web python - <<'PY'
+          import os, sqlite3
+          from pathlib import Path
+          assert os.getuid() != 0
+          assert Path('/data/session.key').stat().st_size > 0
+          with sqlite3.connect('/data/database.db') as db:
+              assert db.execute('SELECT COUNT(*) FROM questions').fetchone()[0] > 0
+              db.execute("INSERT INTO users (username, password_hash) VALUES ('ci-test', 'disabled')")
+          PY
+          docker compose exec -T web sha256sum /data/session.key > "$RUNNER_TEMP/key.sha256"
+          docker compose up -d --force-recreate --wait
+          docker compose exec -T web sha256sum -c - < "$RUNNER_TEMP/key.sha256"
+          docker compose exec -T web python - <<'PY'
+          import sqlite3
+          with sqlite3.connect('/data/database.db') as db:
+              assert db.execute("SELECT 1 FROM users WHERE username='ci-test'").fetchone()
+          PY
+      - name: Show startup errors
+        if: failure()
+        run: docker compose logs --tail 80 web
+      - name: Stop the test container
+        if: always()
+        run: docker compose down

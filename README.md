@@ -9,6 +9,8 @@
 
 EXAM-MASTER 把题库整理、日常刷题和考前复习放在同一个学习工作台。使用 **Flask + SQLite + Jinja**，页面由服务器直接渲染，搭配原生 CSS 与少量 JavaScript；安装 Python 依赖后即可运行，无前端构建步骤。
 
+**[Docker 一键部署与更新](#docker)** · [本地 Python 启动](#快速开始)
+
 ## 本次重构
 
 新版围绕“代码更少、题库管理完整、手机操作方便”重新整理了 Web 应用，保留登录、多用户学习记录和原有学习模式。
@@ -60,12 +62,39 @@ EXAM-MASTER 把题库整理、日常刷题和考前复习放在同一个学习�
 | 个人学习 | 收藏标签、答题历史、统计与个人记录重置；不同账号的学习记录独立保存。 |
 
 
+## Docker
+
+需要 Git、支持 Linux 容器的 Docker 和带 `--wait` 选项的 Docker Compose。Docker 部署的是网页端，Android 客户端仍单独构建。
+
+### 首次部署
+
+```bash
+git clone https://github.com/yyx007/EXAM-MASTER.git
+cd EXAM-MASTER
+docker compose up -d --build --wait
+```
+
+已有项目目录时直接运行最后一行。启动成功后打开 [http://127.0.0.1:32220](http://127.0.0.1:32220)，注册账号后登录。Windows 也可直接双击项目中的 `deploy.cmd`。
+
+### 一键更新
+
+在通过 Git 克隆的项目目录里，Linux / macOS 运行 `sh deploy.sh`，Windows 双击 `deploy.cmd`。两种脚本都先用 `git pull --ff-only` 获取当前分支的更新，再构建镜像、启动服务并等待健康检查通过。下载 ZIP 的目录没有 Git 历史，脚本只部署目录内的代码。
+
+GitHub 收到提交后，已经运行的网站会继续使用原版本，直到在部署机器上执行更新。更新遇到 Git 冲突时，脚本会在重新构建前停止。查看运行状态用 `docker compose ps`，查看日志用 `docker compose logs --tail 100 web`。
+
+### 配置和数据
+
+- 默认只允许本机访问。要让局域网内的手机访问，复制 `.env.example` 为 `.env`，设置 `EXAM_BIND=0.0.0.0`，重新执行部署命令，手机打开 `http://电脑的局域网IP:32220`。端口可用 `EXAM_PORT` 修改。服务允许自行注册，登录用户可编辑共享题库，请限制访问范围。
+- 首次运行会从 `questions.csv` 导入题库。要从空题库开始，请在首次启动前在 `.env` 中设置 `EXAM_SEED_CSV=`。以后更新代码不会覆盖数据库里的题目。
+- Compose 将 SQLite 数据库和自动生成的会话密钥保存在命名卷 `exam-master_data` 的 `/data` 中。也可以在 `.env` 中指定 `SECRET_KEY`。项目目录内已有的 `database.db` 不会自动复制进容器。
+- 普通更新和 `docker compose down` 保留数据。**`docker compose down -v` 会删除数据卷。** 备份前新建空目录 `backups`，运行 `docker compose stop web` 暂停写入，再运行 `docker compose cp web:/data/. ./backups/`。完成后用 `docker compose start web` 恢复服务。请妥善保存备份和自定义的 `.env`。
+
 ## 快速开始
 
 需要 **Python 3.10 或以上**。
 
 ```bash
-git clone https://github.com/CiE-XinYuChen/EXAM-MASTER.git
+git clone https://github.com/yyx007/EXAM-MASTER.git
 cd EXAM-MASTER
 python3 -m venv venv
 venv/bin/python -m pip install -r requirements.txt

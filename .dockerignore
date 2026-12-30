@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!requirements.txt
+!app.py
+!db.py
+!questions.csv
+!static/
+!static/**
+!templates/
+!templates/**

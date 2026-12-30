@@ -2,6 +2,7 @@
 import json
 import os
 import random
+import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,8 +13,27 @@ from db import (FIELDS, LETTERS, TYPES, UPSERT, close_db, export_csv, get_db, gr
                 import_csv, init_db, parse_question, query, question, unpack)
 
 ROOT = Path(__file__).resolve().parent
+
+
+def session_key():
+    if key := os.environ.get('SECRET_KEY'):
+        return key
+    if not (filename := os.environ.get('EXAM_SECRET_FILE')):
+        return 'exam-master-local'
+    path = Path(filename)
+    try:
+        with path.open('x', encoding='ascii') as handle:
+            handle.write(secrets.token_hex(32))
+    except FileExistsError:
+        pass
+    key = path.read_text(encoding='ascii').strip()
+    if not key:
+        raise RuntimeError(f'Empty session key file: {path}')
+    return key
+
+
 app = Flask(__name__)
-app.config.update(SECRET_KEY=os.environ.get('SECRET_KEY', 'exam-master-local'),
+app.config.update(SECRET_KEY=session_key(),
                   DATABASE=os.environ.get('EXAM_DATABASE', str(ROOT / 'database.db')),
                   SEED_CSV=os.environ.get('EXAM_SEED_CSV', str(ROOT / 'questions.csv')),
                   PERMANENT_SESSION_LIFETIME=timedelta(days=7))

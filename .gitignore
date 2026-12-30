@@ -1,5 +1,15 @@
 LICENSE
-database.db
+session.key
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+.venv/
+/data/
+/backups/
 
 # Android build artifacts
 ExamMasterAndroid/app/build/
