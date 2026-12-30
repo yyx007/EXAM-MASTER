@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import secrets
 import sqlite3
 import tempfile
 import unittest
@@ -212,6 +213,8 @@ class WebTest(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as conn, conn:
             conn.execute('ALTER TABLE questions DROP COLUMN explanation')
             conn.execute('ALTER TABLE exam_sessions DROP COLUMN paper')
+            for column in ('is_admin', 'is_active', 'session_version'):
+                conn.execute(f'ALTER TABLE users DROP COLUMN {column}')
             conn.execute('UPDATE users SET current_seq_qid="2"')
             conn.execute('INSERT INTO exam_sessions (user_id,mode,question_ids,start_time,duration,completed,score) '
                          'VALUES (1,"exam",\'["1","2"]\',"2025-05-01 12:00:00.123456",0,1,50)')
@@ -220,6 +223,8 @@ class WebTest(unittest.TestCase):
         self.assertEqual(len(self.rows('SELECT * FROM history')), 1)
         self.assertEqual(len(self.rows('SELECT * FROM favorites')), 1)
         self.assertEqual(self.rows('SELECT current_seq_qid FROM users')[0]['current_seq_qid'], '2')
+        self.assertEqual(self.rows('SELECT is_admin,is_active,session_version FROM users'),
+                         [dict(is_admin=0, is_active=1, session_version=0)])
         self.assertEqual(self.client.get('/exam/1').status_code, 200)
         self.assertIn('50', self.client.get('/exam/1').get_data(as_text=True))
 
@@ -228,6 +233,104 @@ class WebTest(unittest.TestCase):
         self.client.post('/reset_history')
         self.assertEqual(self.rows('SELECT id FROM history'), [])
         self.assertIsNone(self.rows('SELECT current_seq_qid FROM users')[0]['current_seq_qid'])
+
+
+class AccountTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        web.app.config.update(TESTING=True, DATABASE=str(Path(temp.name) / 'accounts.db'), SEED_CSV=None)
+        with web.app.app_context():
+            web.init_db()
+        self.password = secrets.token_urlsafe(18)
+        self.admin = web.app.test_client()
+        self.member = web.app.test_client()
+        self.member.post('/register', data=self.credentials('学生', role='admin', is_admin='1'))
+        self.member.post('/login', data=self.credentials('学生'))
+        self.cli = web.app.test_cli_runner()
+        result = self.cli.invoke(args=['create-admin', 'owner'], input=(self.password + '\n') * 2)
+        self.assertEqual(result.exit_code, 0)
+        self.assertNotIn(self.password, result.output)
+        response = self.admin.post('/login?next=accounts', data=self.credentials('owner'))
+        self.assertEqual(response.location, '/admin/users')
+        self.admin.get('/admin/users')
+        with self.admin.session_transaction() as state:
+            self.csrf = state['admin_csrf']
+            self.own_url = f"/admin/users/{state['user_id']}"
+        with self.member.session_transaction() as state:
+            self.member_url = f"/admin/users/{state['user_id']}"
+
+    def credentials(self, name, **kwargs):
+        return dict(username=name, password=self.password, confirm_password=self.password, **kwargs)
+
+    def post(self, url, **data):
+        return self.admin.post(url, data=dict(csrf=self.csrf, **data))
+
+    def test_public_registration_is_unprivileged_and_management_requires_admin(self):
+        self.assertEqual(web.app.test_client().get('/admin/users').location, '/login?next=accounts')
+        self.assertNotIn('账号管理', self.member.get('/').get_data(as_text=True))
+        for path in ('/admin/users', '/admin/users/new', self.member_url):
+            self.assertEqual(self.member.get(path).status_code, 403)
+        self.assertEqual(self.member.post(self.member_url, data=dict(action='promote')).status_code, 403)
+        self.assertEqual(self.member.post('/admin/users/new').status_code, 403)
+        result = self.cli.invoke(args=['create-admin', '学生'], input=(self.password + '\n') * 2)
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(self.member.get('/admin/users').status_code, 403)
+
+    def test_account_creation_validation_and_search(self):
+        url = '/admin/users/new'
+        self.assertEqual(self.admin.get(url).status_code, 200)
+        self.assertEqual(self.admin.post(url, data=self.credentials('no-token')).status_code, 400)
+        self.assertEqual(self.post(url, **self.credentials('  学生 ')).status_code, 400)
+        self.assertEqual(self.post(url, **self.credentials('   ')).status_code, 400)
+        self.assertEqual(self.post(url, role='admin', username='short', password='123456',
+                                   confirm_password='123456').status_code, 400)
+        for role, name in [('user', '新用户'), ('admin', '助教_1')]:
+            self.assertEqual(self.post(url, **self.credentials(name, role=role)).status_code, 302)
+        page = self.admin.get('/admin/users?scope=admins&search=_&page=999').get_data(as_text=True)
+        self.assertIn('助教_1', page)
+        self.assertNotIn('新用户', page)
+        self.assertNotIn(self.own_url, page)
+        self.assertNotIn(self.password, page)
+        self.assertNotIn('password_hash', page)
+        for name, status in [('新用户', 403), ('助教_1', 200)]:
+            self.member.post('/login', data=self.credentials(name))
+            self.assertEqual(self.member.get('/admin/users').status_code, status)
+
+    def test_role_change_requires_new_login_and_no_self_lockout(self):
+        for action in ('demote', 'disable'):
+            self.assertEqual(self.post(self.own_url, action=action).status_code, 400)
+        self.assertEqual(self.admin.post(self.member_url, data=dict(action='promote', csrf='wrong')).status_code, 400)
+        self.assertEqual(self.post(self.member_url, action='promote').status_code, 302)
+        self.assertEqual(self.member.get('/').location, '/login')
+        self.member.post('/login', data=self.credentials('学生'))
+        self.assertEqual(self.member.get('/admin/users').status_code, 200)
+        self.assertEqual(self.post(self.member_url, action='demote').status_code, 302)
+        self.assertEqual(self.member.get('/admin/users').location, '/login?next=accounts')
+        self.member.post('/login', data=self.credentials('学生'))
+        self.assertEqual(self.member.get('/admin/users').status_code, 403)
+
+    def test_disable_and_reenable_do_not_restore_existing_sessions(self):
+        self.assertEqual(self.post(self.member_url, action='disable').status_code, 302)
+        self.assertIn('学生', self.admin.get('/admin/users?scope=disabled').get_data(as_text=True))
+        other = web.app.test_client()
+        self.assertEqual(other.post('/login', data=self.credentials('学生')).status_code, 400)
+        self.assertEqual(self.post(self.member_url, action='enable').status_code, 302)
+        self.assertEqual(self.member.get('/').location, '/login')
+        self.assertEqual(self.member.post('/login', data=self.credentials('学生')).status_code, 302)
+
+    def test_reset_password_and_change_own_password(self):
+        new = secrets.token_urlsafe(18)
+        data = dict(action='password', password=new, confirm_password=new)
+        self.assertEqual(self.post(self.member_url, **data).status_code, 302)
+        self.assertEqual(self.member.get('/').location, '/login')
+        self.assertEqual(self.member.post('/login', data=self.credentials('学生')).status_code, 400)
+        self.assertEqual(self.member.post('/login', data=dict(username='学生', password=new)).status_code, 302)
+        self.assertEqual(self.post(self.own_url, **data).status_code, 400)
+        self.assertEqual(self.post(self.own_url, current_password=self.password, **data).location, '/login?next=accounts')
+        self.assertEqual(self.admin.get('/').location, '/login')
+        self.assertEqual(self.admin.post('/login', data=dict(username='owner', password=new)).status_code, 302)
+        self.assertEqual(self.admin.get('/admin/users').status_code, 200)
 
 
 if __name__ == '__main__':

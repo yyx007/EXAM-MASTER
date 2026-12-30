@@ -54,9 +54,18 @@ def init_db():
             question_ids TEXT NOT NULL, start_time TEXT NOT NULL, duration INTEGER NOT NULL,
             completed INTEGER DEFAULT 0, score REAL);
     ''')
-    for table, column in [('questions', 'explanation'), ('exam_sessions', 'paper')]:
-        if column not in {row['name'] for row in query(f'PRAGMA table_info({table})')}:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    additions = {
+        'questions': {'explanation': "TEXT NOT NULL DEFAULT ''"},
+        'exam_sessions': {'paper': "TEXT NOT NULL DEFAULT ''"},
+        'users': {'is_admin': 'INTEGER NOT NULL DEFAULT 0',
+                  'is_active': 'INTEGER NOT NULL DEFAULT 1',
+                  'session_version': 'INTEGER NOT NULL DEFAULT 0'},
+    }
+    for table, columns in additions.items():
+        existing = {row['name'] for row in query(f'PRAGMA table_info({table})')}
+        for column, definition in columns.items():
+            if column not in existing:
+                conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
     conn.commit()
     source = current_app.config.get('SEED_CSV')
     if fresh and source:

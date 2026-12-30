@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% from '_components.html' import icon %}
+{% set own = user and user.id == g.user.id %}
+{% set password_label = '修改密码' if own else '重置密码' %}
+{% block title %}{{ '新建账号' if not user else '修改密码' if own else '管理账号' }}{% endblock %}
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.admin_csrf }}">{% endmacro %}
+{% block content %}
+<section class="page user-editor">
+  <div class="page-heading">
+    <div><p class="eyebrow">ACCOUNT MANAGEMENT</p><h1>{{ self.title() }}</h1></div>
+    <a href="{{ url_for('accounts.users') }}" class="subtle-link">{{ icon('arrow') }}返回账号列表</a>
+  </div>
+  {% if user %}
+  <section class="panel padded user-access">
+    <div class="user-name"><span class="avatar" aria-hidden="true">{{ user.username[0]|upper }}</span>
+      <h2>{{ user.username }}</h2><span class="pill">{{ '管理员' if user.is_admin else '普通用户' }}</span>
+      <span class="pill {{ 'success' if user.is_active else 'error' }}">{{ '正常' if user.is_active else '已停用' }}</span>
+    </div>
+    {% if not own %}
+    {% set role_action = '设为普通用户' if user.is_admin else '设为管理员' %}
+    {% set status_action = '停用账号' if user.is_active else '启用账号' %}
+    <form method="post" data-confirm="确定将「{{ user.username }}」{{ role_action }}？该用户需要重新登录。">
+      {{ csrf() }}
+      <div><h3>账号角色</h3><p class="muted">管理员可以管理所有账号和重置密码。</p></div>
+      <button class="button" name="action" value="{{ 'demote' if user.is_admin else 'promote' }}">{{ role_action }}</button>
+    </form>
+    <form method="post" data-confirm="确定{{ status_action }}「{{ user.username }}」？">
+      {{ csrf() }}
+      <div><h3>登录权限</h3><p class="muted">停用后立即退出登录，保留全部学习记录。</p></div>
+      <button class="button {{ 'danger' if user.is_active }}" name="action" value="{{ 'disable' if user.is_active else 'enable' }}">{{ status_action }}</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endif %}
+  <form method="post" class="panel padded editor-panel" {% if user and not own %}data-confirm="确定重置「{{ user.username }}」的密码？该用户需要重新登录。"{% endif %}>
+    {{ csrf() }}
+    {% if error %}<div class="notice error" role="alert">{{ error }}</div>{% endif %}
+    {% if not user %}
+    <div class="form-grid">
+      <label>用户名<input name="username" value="{{ request.form.get('username','') }}" required autocomplete="off" placeholder="输入登录名"></label>
+      <label>账号角色<select name="role">
+        <option value="user">普通用户</option>
+        <option value="admin" {% if request.form.get('role') == 'admin' %}selected{% endif %}>管理员</option>
+      </select></label>
+    </div>
+    {% else %}
+    <input type="hidden" name="action" value="password">
+    <input type="hidden" name="username" value="{{ user.username }}" autocomplete="username">
+    <h2>{{ password_label }}</h2>
+    {% if own %}<label>当前密码<input type="password" name="current_password" autocomplete="current-password" required></label>{% endif %}
+    {% endif %}
+    {% set minimum = 12 if user and user.is_admin else 6 %}
+    <div class="form-grid">
+      <label>{{ '新密码' if user else '初始密码' }}<input type="password" name="password" minlength="{{ minimum }}" required autocomplete="new-password"></label>
+      <label>确认密码<input type="password" name="confirm_password" minlength="{{ minimum }}" required autocomplete="new-password"></label>
+    </div>
+    <div class="form-bottom">
+      <p class="muted">{% if user %}密码至少 {{ minimum }} 位，修改后需重新登录。{% else %}普通用户密码至少 6 位，管理员密码至少 12 位。{% endif %}</p>
+      <button class="button primary">{{ password_label if user else '创建账号' }}</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

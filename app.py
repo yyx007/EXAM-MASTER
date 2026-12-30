@@ -7,20 +7,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import check_password_hash
 
+from accounts import accounts, create_user
 from db import (FIELDS, LETTERS, TYPES, UPSERT, close_db, export_csv, get_db, grade,
                 import_csv, init_db, parse_question, query, question, unpack)
 
 ROOT = Path(__file__).resolve().parent
+DATABASE = os.environ.get('EXAM_DATABASE', str(ROOT / 'database.db'))
 
 
 def session_key():
     if key := os.environ.get('SECRET_KEY'):
         return key
-    if not (filename := os.environ.get('EXAM_SECRET_FILE')):
-        return 'exam-master-local'
-    path = Path(filename)
+    path = Path(os.environ.get('EXAM_SECRET_FILE') or Path(DATABASE).with_name('session.key'))
     try:
         with path.open('x', encoding='ascii') as handle:
             handle.write(secrets.token_hex(32))
@@ -34,18 +34,25 @@ def session_key():
 
 app = Flask(__name__)
 app.config.update(SECRET_KEY=session_key(),
-                  DATABASE=os.environ.get('EXAM_DATABASE', str(ROOT / 'database.db')),
+                  DATABASE=DATABASE, SESSION_COOKIE_SAMESITE='Lax',
                   SEED_CSV=os.environ.get('EXAM_SEED_CSV', str(ROOT / 'questions.csv')),
                   PERMANENT_SESSION_LIFETIME=timedelta(days=7))
 app.teardown_appcontext(close_db)
+app.register_blueprint(accounts)
 with app.app_context():
     init_db()
 
 
 @app.before_request
 def current_user():
-    g.user = query('SELECT * FROM users WHERE id=?', (session.get('user_id'),), one=True)
+    g.user = query('SELECT id,username,current_seq_qid,is_admin,session_version FROM users '
+                   'WHERE id=? AND is_active=1 AND session_version=?',
+                   (session.get('user_id'), session.get('session_version', 0)), one=True)
+    if not g.user and 'user_id' in session:
+        session.clear()
     if request.endpoint and request.endpoint not in ('login', 'register', 'static') and not g.user:
+        if request.blueprint == 'accounts':
+            return redirect(url_for('login', next='accounts'))
         return redirect(url_for('login'))
 
 
@@ -63,25 +70,25 @@ def auth():
     error = None
     if request.method == 'POST':
         name, password = request.form.get('username', '').strip(), request.form.get('password', '')
-        user = query('SELECT * FROM users WHERE username=?', (name,), one=True)
         if not name or not password:
             error = '请填写用户名和密码。'
         elif register:
-            if user:
-                error = '这个用户名已被使用。'
-            elif len(password) < 6 or password != request.form.get('confirm_password'):
-                error = '密码至少 6 位，两次输入需要一致。'
-            else:
-                with get_db() as conn:
-                    conn.execute('INSERT INTO users (username,password_hash) VALUES (?,?)',
-                                 (name, generate_password_hash(password)))
+            try:
+                create_user(name, password, request.form.get('confirm_password'))
                 flash('账号已创建，请登录。', 'success')
                 return redirect(url_for('login'))
-        elif user and check_password_hash(user['password_hash'], password):
-            session['user_id'] = user['id']
-            session.permanent = True
-            return redirect(url_for('index'))
+            except ValueError as exc:
+                error = str(exc)
         else:
+            user = query('SELECT * FROM users WHERE username=? AND is_active=1', (name,), one=True)
+            if user and check_password_hash(user['password_hash'], password):
+                session.clear()
+                session['user_id'] = user['id']
+                session['session_version'] = user['session_version']
+                session.permanent = True
+                if user['is_admin'] and request.args.get('next') == 'accounts':
+                    return redirect(url_for('accounts.users'))
+                return redirect(url_for('index'))
             error = '用户名或密码不正确。'
     return render_template('auth.html', register=register, error=error), 400 if error else 200
 

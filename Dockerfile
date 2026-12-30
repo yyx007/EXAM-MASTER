@@ -11,7 +11,7 @@ COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && install -d -m 0700 -o 10001 -g 10001 /data
 
-COPY app.py db.py questions.csv ./
+COPY app.py accounts.py db.py questions.csv ./
 COPY static/ ./static/
 COPY templates/ ./templates/
 

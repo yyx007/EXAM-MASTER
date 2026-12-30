@@ -20,6 +20,7 @@
       {% for endpoint, label, glyph in [('index','概览','grid'),('questions','题库','book'),('modes','专注练习与考试','pen'),('history','学习记录','history'),('statistics','学习统计','grid')] %}
       <a href="{{ url_for(endpoint) }}" class="{{ 'active' if request.endpoint == endpoint }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ icon(glyph) }}{{ label }}{% if endpoint == 'questions' %}<span class="nav-count">{{ bank_total }}</span>{% endif %}</a>
       {% endfor %}
+      {% if g.user.is_admin %}<a href="{{ url_for('accounts.users') }}" {% if request.blueprint == 'accounts' %}class="active" aria-current="page"{% endif %}>{{ icon('users') }}账号管理</a>{% endif %}
     </nav>
     <span class="nav-label second-label">我的收集</span>
     <nav class="nav-list" aria-label="我的收集">

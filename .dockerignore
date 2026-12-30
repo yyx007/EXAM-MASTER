@@ -2,6 +2,7 @@
 !Dockerfile
 !requirements.txt
 !app.py
+!accounts.py
 !db.py
 !questions.csv
 !static/

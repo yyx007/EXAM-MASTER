@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% from '_components.html' import icon, pagination %}
+{% block title %}账号管理{% endblock %}
+{% block content %}
+<section class="page">
+  <div class="page-heading">
+    <div><p class="eyebrow">ACCOUNT MANAGEMENT</p><h1>账号管理</h1>
+      <p class="lede">管理登录权限和密码。停用账号后，学习记录仍会保留。</p>
+    </div>
+    <a class="button primary" href="{{ url_for('accounts.edit_user') }}">{{ icon('plus') }}新建账号</a>
+  </div>
+  <section class="library panel">
+    <div class="library-top user-tools">
+      <nav class="tabs" aria-label="按账号类型筛选">
+        {% for key, label in [('all','全部账号'), ('admins','管理员'), ('disabled','已停用')] %}
+        <a class="tab {{ 'active' if filters.scope == key }}" {% if filters.scope == key %}aria-current="page"{% endif %}
+           href="{{ url_for('accounts.users', scope=key, search=filters.search) }}">{{ label }}<span>{{ counts[key] or 0 }}</span></a>
+        {% endfor %}
+      </nav>
+      <form method="get" class="actions">
+        <input type="hidden" name="scope" value="{{ filters.scope }}">
+        <label class="search-field">{{ icon('search') }}<input type="search" name="search" value="{{ filters.search }}" placeholder="搜索用户名" aria-label="搜索用户名" enterkeyhint="search"></label>
+        <button class="button compact">搜索</button>
+        {% if filters.search %}<a class="icon-button" href="{{ url_for('accounts.users', scope=filters.scope) }}" aria-label="清空搜索">{{ icon('close') }}</a>{% endif %}
+      </form>
+    </div>
+    {% if users %}
+    <table class="user-table">
+      <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
+      <tbody>
+        {% for user in users %}
+        {% set own = user.id == g.user.id %}
+        <tr>
+          <td><div class="user-name"><span class="avatar" aria-hidden="true">{{ user.username[0]|upper }}</span>
+            <strong>{{ user.username }}</strong>{% if own %}<span class="pill">我</span>{% endif %}</div>
+          </td>
+          <td>{{ '管理员' if user.is_admin else '普通用户' }}</td>
+          <td><span class="pill {{ 'success' if user.is_active else 'error' }}">{{ '正常' if user.is_active else '已停用' }}</span></td>
+          <td class="quiet">{{ user.created }}</td>
+          <td><a class="text-button" href="{{ url_for('accounts.edit_user', uid=user.id) }}">{{ '修改密码' if own else '管理' }}<span class="sr-only">{{ user.username }}</span>{{ icon('chevron') }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {{ pagination(page, pages, total, filters) }}
+    {% else %}
+    <div class="empty-state">{{ icon('users') }}
+      <h3>{{ '没有匹配的账号' if filters.search else '暂无已停用的账号' }}</h3>
+      <a class="button" href="{{ url_for('accounts.users') }}">查看全部账号</a>
+    </div>
+    {% endif %}
+  </section>
+</section>
+{% endblock %}
